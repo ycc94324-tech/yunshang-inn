@@ -2,9 +2,10 @@
 'use strict';
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),zlib=require('zlib');
 const {Table}=require('./engine.js');
-const PORT=process.env.PORT||3000,page=Buffer.from(fs.readFileSync(path.join(__dirname,'index.html'),'utf8').replace('<script>window.ART=','<script>window.YN_WS=1;window.ART=')),gz=zlib.gzipSync(page),bgm=fs.readFileSync(path.join(__dirname,'bgm.mp3'));
+const PORT=process.env.PORT||3000,page=Buffer.from(fs.readFileSync(path.join(__dirname,'index.html'),'utf8').replace('<script>window.ART=','<script>window.YN_WS=1;window.ART=')),gz=zlib.gzipSync(page);
+const art=new Map(fs.readdirSync(__dirname).filter(f=>/\.(webp|mp3)$/.test(f)).map(f=>['/'+f,fs.readFileSync(path.join(__dirname,f))]));
 const rooms=new Map(),MAXROOM=2000;
-const srv=http.createServer((q,s)=>{const u=q.url.split('?')[0];if(u==='/health'){s.end('ok');return}if(u==='/bgm.mp3'){s.writeHead(200,{'content-type':'audio/mpeg','content-length':bgm.length,'cache-control':'public, max-age=604800'});s.end(bgm);return}if(u!=='/'&&u!=='/index.html'){s.writeHead(404);s.end('not found');return}
+const srv=http.createServer((q,s)=>{const u=q.url.split('?')[0];if(u==='/health'){s.end('ok');return}const im=art.get(u);if(im){s.writeHead(200,{'content-type':u.endsWith('mp3')?'audio/mpeg':'image/webp','content-length':im.length,'cache-control':'public, max-age=31536000, immutable'});s.end(im);return}if(u!=='/'&&u!=='/index.html'){s.writeHead(404);s.end('not found');return}
   const z=/gzip/.test(q.headers['accept-encoding']||'');s.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','x-content-type-options':'nosniff',vary:'accept-encoding',...(z?{'content-encoding':'gzip'}:{})});s.end(z?gz:page)});
 // ---- 精简 WebSocket ----
 function frame(op,b){const n=b.length;let h;if(n<126)h=Buffer.from([128|op,n]);else if(n<65536){h=Buffer.alloc(4);h[0]=128|op;h[1]=126;h.writeUInt16BE(n,2)}else{h=Buffer.alloc(10);h[0]=128|op;h[1]=127;h.writeBigUInt64BE(BigInt(n),2)}return Buffer.concat([h,b])}
@@ -18,9 +19,9 @@ srv.on('upgrade',(q,k)=>{k.on('error',()=>k.destroy());const key=q.headers['sec-
 const clients=new Set(),okId=s=>typeof s==='string'&&/^[a-z0-9]{6,60}$/.test(s);
 function gone(c){const r=c.room;if(!r)return;c.room=null;if(r.conn.get(c.id)===c){r.conn.delete(c.id);r.t.drop(c.id)}r.idle=Date.now()}
 function push(r){r.idle=Date.now();const pub=r.t.pub();for(const[id,c]of r.conn)if(r.t.idx(id)>=0)c.send({t:'view',pub,hand:r.t.hand(id)})}
-function newRoom(){if(rooms.size>=MAXROOM)return null;let code;do code=String(crypto.randomInt(1000,10000));while(rooms.has(code));const r={conn:new Map(),sec:new Map(),idle:Date.now()};r.t=new Table({code,limit:120000,pace:1500,onchange:()=>{if(!r.q){r.q=1;setImmediate(()=>{r.q=0;push(r)})}}});rooms.set(code,r);return r}
+function newRoom(m){if(rooms.size>=MAXROOM)return null;let code;do code=String(crypto.randomInt(1000,10000));while(rooms.has(code));const r={conn:new Map(),sec:new Map(),idle:Date.now()};r.t=new Table({code,map:m.map,mode:m.mode,lv:m.lv,limit:120000,pace:1500,onchange:()=>{if(!r.q){r.q=1;setImmediate(()=>{r.q=0;push(r)})}}});rooms.set(code,r);return r}
 function on(c,m){if(!m||typeof m!=='object'||m.t==='ping')return;
-  if(m.t==='create'||m.t==='join'){if(c.room||!okId(m.id)||!okId(m.sec))return;let r;if(m.t==='create'){r=newRoom();if(!r)return c.send({t:'no',e:'客栈满了，请稍后再来'})}else{r=rooms.get(String(m.code));if(!r)return c.send({t:'no',e:'没有这个房号，可能已经散桌了'})}
+  if(m.t==='create'||m.t==='join'){if(c.room||!okId(m.id)||!okId(m.sec))return;let r;if(m.t==='create'){r=newRoom(m);if(!r)return c.send({t:'no',e:'客栈满了，请稍后再来'})}else{r=rooms.get(String(m.code));if(!r)return c.send({t:'no',e:'没有这个房号，可能已经散桌了'})}
     const s=r.sec.get(m.id);if(s&&s!==m.sec)return c.send({t:'no',e:'座位凭证不对'});const old=r.conn.get(m.id);if(old){old.room=null;r.conn.delete(m.id);old.send({t:'no',e:'你在另一个页面回到了这张桌子'});old.close()}
     c.id=m.id;const e=r.t.join(m.id,m.name,m.av);if(e)return c.send({t:'no',e});c.room=r;r.sec.set(m.id,m.sec);r.conn.set(m.id,c);c.send({t:'in',code:r.t.code});return push(r)}
   const r=c.room;if(!r)return;if(m.t==='bye'){r.conn.delete(c.id);c.room=null;r.t.leave(c.id);return}
