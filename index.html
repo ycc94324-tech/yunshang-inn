@@ -544,7 +544,10 @@ function onView(pub,hand,id){pub=sane(pub);if(!pub)return;const i=pub.seats.find
   if(aim&&(g.cur!==V.me||g.pend||g.win!=null))stopAim(null);show('game');if(g.win==null)$('#win').hidden=true;sel=sel.filter(c=>V.hand.includes(c));disc.forEach(c=>V.hand.includes(c)||disc.delete(c));if(!g.md)disc.clear();
   const it=pendMine();if(!it||it.s!=='pay')paySel=null;if(!it)peek=false;
   renderGame();events(g);prompt()}
-const send=async a=>{if(busy)return;busy=true;document.body.classList.add('wait');let e;try{e=await net.act(a)}catch(x){e=x&&x.message||'网络不稳，请再试一次'}busy=false;document.body.classList.remove('wait');if(e){toast(e);sfx('wood')}return!e};
+// 牌局里等回应时不重复出牌；房间里的操作（加电脑、换玩法、移除）排队，一个都不丢
+let queue=Promise.resolve();const LINE=new Set(['bot','conf','kick']);
+const send=a=>LINE.has(a.t)?queue=queue.then(async()=>{for(let i=0;busy&&i<200;i++)await new Promise(r=>setTimeout(r,50));return net?send1(a):false}).catch(()=>false):send1(a);
+const send1=async a=>{if(busy)return;busy=true;document.body.classList.add('wait');let e;try{e=await net.act(a)}catch(x){e=x&&x.message||'网络不稳，请再试一次'}busy=false;document.body.classList.remove('wait');if(e){toast(e);sfx('wood')}return!e};
 
 // ===== 屏幕 =====
 function show(s){if(screen===s)return;screen=s;['lobby','room','game','mini'].forEach(x=>$('#'+x).hidden=x!==s);document.body.dataset.s=s;scenery();scrollTo(0,0)}
