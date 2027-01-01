@@ -1,0 +1,9 @@
+{
+  "name": "yunshang-inn",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "assets": { "directory": "." },
+  "durable_objects": { "bindings": [{ "name": "INN", "class_name": "Inn" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inn"] }]
+}
